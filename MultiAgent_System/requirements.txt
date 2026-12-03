@@ -1,0 +1,9 @@
+
+langchain
+langchain-core
+langchain-ollama
+langchain-classic
+ddgs
+requests
+beautifulsoup4
+python-dotenv
