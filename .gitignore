@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Virtual environment
+.venv/
+venv/
+env/
+
+# API keys
+.env
+.env.*
+
+# Allow example environment file
+!.env.example
+
+# IDE
+.vscode/
+.idea/
+
+# Logs and cache
+*.log
+.pytest_cache/
+.streamlit/secrets.toml
+# IDE
+.vscode/
+.idea/
+
+# Logs
+*.log
+
+# Streamlit secrets
+.streamlit/secrets.toml
+
+# Testing and cache
+.pytest_cache/
+.mypy_cache/
+
+# OS files
+.DS_Store
+Thumbs.db
