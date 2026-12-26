@@ -132,3 +132,8 @@ def test_writer_prompts_ask_for_citations():
     for prompt in (agents.WRITER_PROMPT, agents.REVISION_PROMPT):
         values = {name: "x" for name in prompt.input_variables}
         assert agents.CITATION_RULE in prompt.format_messages(**values)[-1].content
+
+
+def test_ads_are_not_sources():
+    assert tools.is_ad("https://www.bing.com/aclick?ld=abc")
+    assert not tools.is_ad("https://www.ibm.com/think/topics/multiagent-system")

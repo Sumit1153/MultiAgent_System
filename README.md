@@ -30,6 +30,10 @@ flowchart LR
 - **Safe scraping.** Local and private network addresses are refused, including through redirects.
 - **One pipeline.** The web app and command line share the same code.
 
+## Example
+
+See [sample_report.md](sample_report.md) for an unedited report from a real run.
+
 ## Run it
 
 Needs Python 3.10+ and Ollama.
@@ -40,6 +44,9 @@ pip install -r requirements.txt
 streamlit run app.py      # web app
 python pipeline.py        # command line
 ```
+
+If Ollama stops with a `CUDA error`, set `OLLAMA_NUM_GPU=0` (in PowerShell:
+`$env:OLLAMA_NUM_GPU = "0"`) to run on the CPU. It is slower.
 
 ## Test
 

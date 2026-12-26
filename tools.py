@@ -19,6 +19,11 @@ def shorten(title: str, limit: int = 100) -> str:
     return title if len(title) <= limit else title[:limit].rstrip() + "..."
 
 
+def is_ad(url: str) -> bool:
+    """True for sponsored links, which must not be cited as research sources."""
+    return any(mark in url for mark in ("bing.com/aclick", "duckduckgo.com/y.js", "googleadservices.com"))
+
+
 def search(query: str) -> list[dict]:
     """Return search results as dicts with title, url and snippet."""
     with DDGS() as ddgs:
@@ -26,7 +31,7 @@ def search(query: str) -> list[dict]:
         return [
             {"title": shorten(r.get("title", "")), "url": r["href"], "snippet": r.get("body", "")}
             for r in results
-            if r.get("href")
+            if r.get("href") and not is_ad(r["href"])
         ]
 
 
