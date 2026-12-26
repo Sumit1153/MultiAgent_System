@@ -31,7 +31,7 @@ def crew_with(scores, reports=("first [1]", "second [2]"), responses=None):
     scores = iter(scores)
     crew.writer = RunnableLambda(lambda _: reports[0])
     crew.reviser = RunnableLambda(lambda _: reports[1])
-    crew.critic = RunnableLambda(lambda _: f"Score: {next(scores)}/10")
+    crew.critic = RunnableLambda(lambda _: agents.Review(score=next(scores)))
     return crew
 
 
@@ -83,12 +83,35 @@ def test_invented_citations_and_links_are_flagged():
     assert len(warnings) == 2
 
 
-@pytest.mark.parametrize("text,score", [
-    ("Score: 7/10", 7), ("**Score:** 8.5 / 10", 8.5), ("score - 6 out of 10", 6),
-    ("Great report", None), ("Score: 85/10", None),
-])
-def test_parse_score(text, score):
-    assert pipeline.parse_score(text) == score
+def test_unsupported_claim_triggers_revision():
+    crew = crew_with([9])
+    reviews = iter([agents.Review(score=9, unsupported_claims=["made up"]), agents.Review(score=9)])
+    crew.critic = RunnableLambda(lambda _: next(reviews))
+    assert len(pipeline.run_research("x", crew, pages=0).drafts) == 2
+
+
+def test_invalid_review_is_reported():
+    def broken(_):
+        raise ValueError("bad output")
+
+    crew = crew_with([9])
+    crew.critic = RunnableLambda(broken)
+    result = pipeline.run_research("x", crew, pages=0)
+    assert result.draft.score is None
+    assert "This report was not reviewed." in result.warnings
+
+
+def test_unreadable_page_moves_on_to_the_next(monkeypatch):
+    def fetch(url):
+        if url.endswith("/1"):
+            raise ValueError("blocked")
+        return "page two"
+
+    monkeypatch.setattr(tools, "fetch_page_text", fetch)
+    crew = crew_with([9])
+    crew.summarizer = RunnableLambda(lambda inputs: inputs["page"])
+    result = pipeline.run_research("x", crew, pages=1)
+    assert [s["notes"] for s in result.sources] == ["", "page two"]
 
 
 @pytest.mark.parametrize("url", [

@@ -1,6 +1,6 @@
 # Research Desk: a multi-agent research assistant
 
-Give it a topic and four cooperating roles produce a cited report. It runs on a local
+Give it a topic and four cooperating roles, orchestrated with LangGraph, produce a cited report. It runs on a local
 model through [Ollama](https://ollama.com), so no API keys are needed.
 
 ```mermaid
@@ -9,7 +9,7 @@ flowchart LR
     S --> R[Reader agent]
     R --> W[Writer]
     W --> C[Critic]
-    C -- score below 8 --> W
+    C -- score below 8 or unsupported claim --> W
     C -- pass or revision limit --> O[Cited report]
 ```
 
@@ -22,7 +22,9 @@ flowchart LR
 
 ## Design decisions
 
-- **Critic feedback loop.** A low score sends the draft back to the Writer. The highest scoring draft is kept.
+- **LangGraph workflow.** Each step is a node, and the revise loop is a conditional edge. Pages are read in parallel.
+- **Structured review.** The Critic returns a Pydantic object, including claims their source does not support.
+- **Critic feedback loop.** A low score or an unsupported claim sends the draft back to the Writer. The highest scoring draft is kept.
 - **Tool-call fallbacks.** Small models sometimes skip a tool call, so the pipeline then runs the tool itself.
 - **Source checks.** The source list is built from search results, not by the model. Unknown citation numbers and links are flagged.
 - **Safe scraping.** Local and private network addresses are refused, including through redirects.
@@ -52,5 +54,5 @@ pytest -q
 
 - Report quality depends on the local model; a 3B model can still misread a source.
 - The Critic uses the same model as the Writer, so its score is not an independent measure.
-- A citation check confirms that a source number exists, not that the source supports the claim.
+- The claim support check is the model's own judgment and can miss errors.
 - The private-address check does not defend against DNS rebinding.

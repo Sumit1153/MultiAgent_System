@@ -1,11 +1,14 @@
-"""Search -> Reader -> Writer -> Critic, with the critic able to send a draft back.
+"""A LangGraph workflow: search -> read -> write -> critique, with a revise loop.
 
 Used by both the command line (python pipeline.py) and the web app (app.py).
 """
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Callable, TypedDict
+
+from langgraph.graph import END, START, StateGraph
 
 from agents import Crew, build_crew
 from tools import scrape_url, web_search
@@ -47,14 +50,6 @@ class Result:
 
 # on_event(kind, text): kind is "stage", "log" or "draft" (the text written so far).
 OnEvent = Callable[[str, str], None]
-
-
-def parse_score(critique: str) -> float | None:
-    m = re.search(r"score\W{0,6}(\d+(?:\.\d+)?)\s*(?:/|out of)\s*10", critique, re.IGNORECASE)
-    if not m:
-        return None
-    score = float(m.group(1))
-    return score if score <= 10 else None
 
 
 def clean_report(report: str, sources: list[dict]) -> tuple[str, list[str]]:
@@ -131,6 +126,99 @@ def _write(chain, inputs: dict, on_event: OnEvent) -> str:
     return out.strip()
 
 
+class State(TypedDict, total=False):
+    report: str
+    critique: str
+    score: float | None
+    unsupported: list[str]
+    revisions: int
+
+
+def build_graph(
+    crew: Crew, result: Result, on_event: OnEvent = lambda kind, text: None,
+    pages: int = 2, max_revisions: int = 1,
+):
+    """Build the workflow. Sources and drafts are collected in result."""
+    warnings_per_draft: list[list[str]] = []
+
+    def inputs() -> dict:
+        return {"topic": result.topic, "research": _format_sources(result.sources)}
+
+    def search_node(state: State):
+        on_event("stage", "Search agent is looking for sources")
+        result.sources = _search(crew, result.topic, on_event)
+        on_event("log", f"Found {len(result.sources)} sources")
+        return {"revisions": 0}
+
+    def read_node(state: State):
+        on_event("stage", "Reader agent is reading the sources")
+        waiting, read = list(result.sources), 0
+        with ThreadPoolExecutor(max_workers=max(pages, 1)) as pool:
+            while waiting and read < pages:
+                batch, waiting = waiting[: pages - read], waiting[pages - read:]
+                for source in batch:
+                    on_event("log", f"Reading {source['url']}")
+                notes = pool.map(lambda s: _read(crew, result.topic, s["url"]), batch)
+                for source, text in zip(batch, notes):
+                    source["notes"] = text
+                    if text:
+                        read += 1
+                    else:
+                        on_event("log", f"Could not read {source['url']}")
+        return {}
+
+    def write_node(state: State):
+        on_event("stage", "Writer is drafting the report")
+        return {"report": _write(crew.writer, inputs(), on_event)}
+
+    def critique_node(state: State):
+        report, warnings = clean_report(state["report"], result.sources)
+        on_event("stage", "Critic is reviewing the report")
+        try:
+            review = crew.critic.invoke({**inputs(), "report": report})
+        except ValueError:  # the model's reply did not match the schema
+            review = None
+        if review is None:
+            score, unsupported, critique = None, [], "The critic did not return a valid review."
+            warnings = warnings + ["This report was not reviewed."]
+        else:
+            score, unsupported, critique = review.score, review.unsupported_claims, review.to_markdown()
+            warnings = warnings + [f"Possibly unsupported: {claim}" for claim in unsupported]
+        result.drafts.append(Draft(report, critique, score))
+        warnings_per_draft.append(warnings)
+        # A revision can make things worse, so keep the highest scoring draft.
+        result.best = max(
+            range(len(result.drafts)),
+            key=lambda i: -1 if result.drafts[i].score is None else result.drafts[i].score,
+        )
+        result.warnings = warnings_per_draft[result.best]
+        on_event("log", f"Critic score: {score if score is not None else 'not available'}")
+        return {"report": report, "critique": critique, "score": score, "unsupported": unsupported}
+
+    def revise_node(state: State):
+        on_event("stage", "Writer is revising the report")
+        values = {**inputs(), "report": state["report"], "critique": state["critique"]}
+        return {"report": _write(crew.reviser, values, on_event), "revisions": state["revisions"] + 1}
+
+    def after_critique(state: State) -> str:
+        passed = state["score"] is None or (state["score"] >= PASS_SCORE and not state["unsupported"])
+        return END if passed or state["revisions"] >= max_revisions else "revise"
+
+    g = StateGraph(State)
+    g.add_node("search", search_node)
+    g.add_node("read", read_node)
+    g.add_node("write", write_node)
+    g.add_node("critique", critique_node)
+    g.add_node("revise", revise_node)
+    g.add_edge(START, "search")
+    g.add_edge("search", "read")
+    g.add_edge("read", "write")
+    g.add_edge("write", "critique")
+    g.add_conditional_edges("critique", after_critique, ["revise", END])
+    g.add_edge("revise", "critique")
+    return g.compile()
+
+
 def run_research(
     topic: str,
     crew: Crew | None = None,
@@ -141,50 +229,8 @@ def run_research(
     crew = crew or build_crew()
     started = time.time()
     result = Result(topic=topic)
-
-    on_event("stage", "Search agent is looking for sources")
-    result.sources = _search(crew, topic, on_event)
-    on_event("log", f"Found {len(result.sources)} sources")
-
-    if pages:
-        on_event("stage", "Reader agent is reading the sources")
-        read = 0
-        for source in result.sources:
-            if read >= pages:
-                break
-            on_event("log", f"Reading {source['url']}")
-            source["notes"] = _read(crew, topic, source["url"])
-            if source["notes"]:
-                read += 1
-            else:
-                on_event("log", "Could not read this page, trying the next one")
-
-    inputs = {"topic": topic, "research": _format_sources(result.sources)}
-    warnings_per_draft = []
-
-    on_event("stage", "Writer is drafting the report")
-    report = _write(crew.writer, inputs, on_event)
-
-    for revision in range(max_revisions + 1):
-        report, warnings = clean_report(report, result.sources)
-        warnings_per_draft.append(warnings)
-        on_event("stage", "Critic is reviewing the report")
-        critique = crew.critic.invoke({**inputs, "report": report}).strip()
-        score = parse_score(critique)
-        result.drafts.append(Draft(report, critique, score))
-        on_event("log", f"Critic score: {score if score is not None else 'not parsed'}")
-
-        if score is None or score >= PASS_SCORE or revision == max_revisions:
-            break
-        on_event("stage", "Writer is revising the report")
-        report = _write(crew.reviser, {**inputs, "report": report, "critique": critique}, on_event)
-
-    # A revision can make things worse, so keep the highest scoring draft.
-    result.best = max(
-        range(len(result.drafts)),
-        key=lambda i: -1 if result.drafts[i].score is None else result.drafts[i].score,
-    )
-    result.warnings = warnings_per_draft[result.best]
+    graph = build_graph(crew, result, on_event, pages, max_revisions)
+    graph.invoke({}, config={"recursion_limit": 10 + 2 * max_revisions})
     result.seconds = time.time() - started
     return result
 
