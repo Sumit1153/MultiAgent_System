@@ -14,12 +14,17 @@ MAX_PAGE_BYTES = 2_000_000
 MAX_REDIRECTS = 5
 
 
+def shorten(title: str, limit: int = 100) -> str:
+    """Search engines sometimes glue several headlines into one long title."""
+    return title if len(title) <= limit else title[:limit].rstrip() + "..."
+
+
 def search(query: str) -> list[dict]:
     """Return search results as dicts with title, url and snippet."""
     with DDGS() as ddgs:
         results = ddgs.text(query, max_results=MAX_SEARCH_RESULTS)
         return [
-            {"title": r.get("title", ""), "url": r["href"], "snippet": r.get("body", "")}
+            {"title": shorten(r.get("title", "")), "url": r["href"], "snippet": r.get("body", "")}
             for r in results
             if r.get("href")
         ]

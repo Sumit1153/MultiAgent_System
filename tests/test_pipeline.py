@@ -121,3 +121,14 @@ def test_unreadable_page_moves_on_to_the_next(monkeypatch):
 def test_local_urls_are_refused(url):
     with pytest.raises(ValueError):
         tools.check_public_url(url)
+
+
+def test_long_titles_are_shortened():
+    assert tools.shorten("Short") == "Short"
+    assert len(tools.shorten("x" * 300)) == 103
+
+
+def test_writer_prompts_ask_for_citations():
+    for prompt in (agents.WRITER_PROMPT, agents.REVISION_PROMPT):
+        values = {name: "x" for name in prompt.input_variables}
+        assert agents.CITATION_RULE in prompt.format_messages(**values)[-1].content

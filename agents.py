@@ -8,7 +8,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_ollama import ChatOllama
 from pydantic import BaseModel, Field
 
-from config import NUM_CTX, OLLAMA_BASE_URL, OLLAMA_MODEL
+from config import NUM_CTX, NUM_GPU, OLLAMA_BASE_URL, OLLAMA_MODEL
 from tools import scrape_url, web_search
 
 SEARCH_PROMPT = (
@@ -28,6 +28,11 @@ SUMMARY_PROMPT = ChatPromptTemplate.from_messages([
     ("human", "Topic: {topic}\n\nPage:\n{page}"),
 ])
 
+CITATION_RULE = (
+    "Every bullet under Key Findings must end with the number of the source it came from, "
+    "in square brackets. Example: - Solar panels turn light into electricity [2]."
+)
+
 WRITER_PROMPT = ChatPromptTemplate.from_messages([
     ("system", "You are an expert research writer. Write clear, structured reports. "
                "Use only facts from the numbered sources, and cite them like [1] or [2]. "
@@ -44,8 +49,9 @@ Structure:
 - Key Findings (at least 3)
 - Conclusion
 
+{citation_rule}
 Do not write a Sources section; it is added automatically."""),
-])
+]).partial(citation_rule=CITATION_RULE)
 
 REVISION_PROMPT = ChatPromptTemplate.from_messages([
     ("system", "You are an expert research writer revising your report after review. "
@@ -64,8 +70,9 @@ Critic's review:
 
 Rewrite the whole report and fix the problems the critic raised. If a fix needs
 facts that are not in the sources, leave that point out. Return only the report,
-with no Sources section."""),
-])
+with no Sources section.
+{citation_rule}"""),
+]).partial(citation_rule=CITATION_RULE)
 
 CRITIC_PROMPT = ChatPromptTemplate.from_messages([
     ("system", "You are a sharp and constructive research critic. For every cited claim, check "
@@ -116,7 +123,8 @@ class Crew:
 
 def build_llm() -> ChatOllama:
     return ChatOllama(
-        model=OLLAMA_MODEL, base_url=OLLAMA_BASE_URL, temperature=0, num_ctx=NUM_CTX
+        model=OLLAMA_MODEL, base_url=OLLAMA_BASE_URL, temperature=0, num_ctx=NUM_CTX,
+        num_gpu=NUM_GPU,
     )
 
 
